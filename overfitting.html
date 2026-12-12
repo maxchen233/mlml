@@ -1,0 +1,1678 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title></title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans TC -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans TC', 'system-ui', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #f8fafc;
+      color: #0f172a;
+      font-family: 'Inter', 'Noto Sans TC', system-ui, sans-serif;
+    }
+    /* Custom range slider styling for clean academic look */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #4f46e5;
+      cursor: pointer;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+      background: #4338ca;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #4f46e5;
+      cursor: pointer;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+    }
+    .canvas-container {
+      position: relative;
+      width: 100%;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-indigo-100 selection:text-indigo-900">
+
+  <!-- Main Content -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
+
+    <!-- 5 One-Click Teaching Presets (Compact Bar, No Header/Title) -->
+    <section class="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-sm flex flex-wrap items-center gap-2">
+      <span class="text-xs font-semibold text-slate-500 mr-1">快速情境預設：</span>
+      <button id="preset-underfit" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 hover:border-slate-300 transition cursor-pointer">
+        1. 欠擬合 (參數過少)
+      </button>
+      <button id="preset-goodfit" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition cursor-pointer">
+        2. 良好擬合 (適中)
+      </button>
+      <button id="preset-overfit" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 transition cursor-pointer">
+        3. 過度擬合 (小資料+雜訊+高參數)
+      </button>
+      <button id="preset-oscillate" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 transition cursor-pointer">
+        4. 步長過大震盪 (LR 逼近臨界)
+      </button>
+      <button id="preset-diverge" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition cursor-pointer">
+        5. 發散演示 (LR 超過臨界)
+      </button>
+    </section>
+
+    <!-- Divergence Warning Banner (Hidden unless diverged) -->
+    <div id="divergence-banner" class="hidden rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+      <div class="flex items-start sm:items-center gap-3">
+        <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-rose-100 text-rose-600 shrink-0 font-bold text-sm">!</span>
+        <div>
+          <p class="text-sm font-bold text-rose-800">數值發散 (Diverged!) — 訓練已自動暫停以防止溢位</p>
+          <p class="text-xs text-rose-700 mt-0.5">
+            目前的學習率超過臨界值 <span id="banner-lr-crit" class="font-mono font-semibold"></span>，每次梯度更新都越過谷底並放大誤差。請調低學習率並點擊「重置權重」。
+          </p>
+        </div>
+      </div>
+      <button id="banner-reset-btn" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 text-white hover:bg-rose-700 transition shrink-0 cursor-pointer">
+        重置權重並套用安全步長
+      </button>
+    </div>
+
+    <!-- Top Metrics Strip -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs font-medium text-slate-500">目前迭代步數 (Steps)</div>
+        <div class="mt-1 flex items-baseline justify-between">
+          <span id="metric-steps" class="text-2xl font-bold font-mono text-slate-900">0</span>
+          <span id="metric-status-pill" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">已暫停</span>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs font-medium text-slate-500">模型參數數量 (階數 d + 1)</div>
+        <div class="mt-1 flex items-baseline justify-between">
+          <span id="metric-params" class="text-2xl font-bold font-mono text-indigo-600">4</span>
+          <span id="metric-degree-ratio" class="text-[11px] text-slate-500 font-mono">N = 12</span>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs font-medium text-slate-500 flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"></span>
+          訓練誤差 (Train MSE)
+        </div>
+        <div class="mt-1 flex items-baseline justify-between">
+          <span id="metric-train-mse" class="text-2xl font-bold font-mono text-blue-700">0.0000</span>
+          <span id="metric-opt-mse" class="text-[11px] text-slate-400 font-mono" title="解析解最小訓練誤差"></span>
+        </div>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
+        <div class="text-xs font-medium text-slate-500 flex items-center gap-1.5">
+          <span class="w-2.5 h-2.5 rounded-full border-2 border-orange-500 inline-block"></span>
+          測試誤差 (Test MSE)
+        </div>
+        <div class="mt-1 flex items-baseline justify-between">
+          <span id="metric-test-mse" class="text-2xl font-bold font-mono text-orange-600">0.0000</span>
+          <span id="metric-gap-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">差距 --</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Visualizations Grid: Left Large Fit Chart, Right Stacked Loss & 1D Valley Charts -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+      <!-- Left: Main Model Fit Canvas (7 cols) -->
+      <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-800">1. 資料分佈與多項式擬合曲線</h2>
+            <p class="text-xs text-slate-500">觀察小資料集與雜訊下，高階模型如何過度扭曲以迎合雜訊點</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+              <input id="toggle-ground-truth" type="checkbox" checked class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+              <span>顯示真實函數</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+              <input id="toggle-test-points" type="checkbox" checked class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+              <span>顯示測試集 (40點)</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+              <input id="toggle-analytical" type="checkbox" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+              <span>顯示解析解參考線</span>
+            </label>
+          </div>
+        </div>
+        <div class="canvas-container flex-1 min-h-[340px] sm:min-h-[420px] p-2">
+          <canvas id="canvas-fit"></canvas>
+        </div>
+      </div>
+
+      <!-- Right: Loss History & 1D LR Valley (5 cols) -->
+      <div class="lg:col-span-5 flex flex-col gap-5">
+
+        <!-- Top-Right: Loss History Chart -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-slate-800">2. 訓練誤差 vs 測試誤差 (MSE)</h2>
+              <p class="text-[11px] text-slate-500">過擬合時橘線會先降後升；LR 過大時會劇烈鋸齒震盪</p>
+            </div>
+            <div class="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50 text-[11px] font-semibold">
+              <button id="scale-linear" class="px-2 py-0.5 rounded-md bg-white text-indigo-700 shadow-sm cursor-pointer">線性</button>
+              <button id="scale-log" class="px-2 py-0.5 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer">對數</button>
+            </div>
+          </div>
+          <div class="canvas-container h-[195px] p-2">
+            <canvas id="canvas-loss"></canvas>
+          </div>
+        </div>
+
+        <!-- Bottom-Right: 1D Gradient Descent Valley -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+          <div class="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold text-slate-800">3. 學習率步長與山谷震盪示意圖</h2>
+              <p class="text-[11px] text-slate-500">曲率與目前模型 <span class="font-mono">λ_max</span> 同步：<span class="font-mono">J(θ) = ½ λ_max θ²</span></p>
+            </div>
+            <span id="valley-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+              穩定收斂
+            </span>
+          </div>
+          <div class="canvas-container h-[200px] p-2">
+            <canvas id="canvas-valley"></canvas>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- Bottom Section: Controls Panel + Smart Diagnostic Box -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+      <!-- Controls Panel (8 cols) -->
+      <div class="lg:col-span-8 bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-5">
+
+        <!-- Action Buttons Row -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btn-play-pause" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 active:scale-[0.98] transition flex items-center gap-1.5 shadow-sm cursor-pointer">
+              <span id="play-icon">▶</span>
+              <span id="play-text">開始訓練</span>
+            </button>
+            <button id="btn-step-1" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-800 text-sm font-semibold hover:bg-slate-200 active:scale-[0.98] transition cursor-pointer" title="單步執行梯度下降，方便觀察每一次跳躍">
+              +1 Step
+            </button>
+            <button id="btn-step-50" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-800 text-sm font-semibold hover:bg-slate-200 active:scale-[0.98] transition cursor-pointer">
+              +50 Steps
+            </button>
+            <button id="btn-reset-weights" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 transition cursor-pointer">
+              重置權重
+            </button>
+            <button id="btn-new-data" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 transition cursor-pointer">
+              重新抽樣資料
+            </button>
+          </div>
+
+          <!-- Ground Truth Function Selector -->
+          <div class="flex items-center gap-2">
+            <label for="select-func" class="text-xs font-semibold text-slate-600">真實函數：</label>
+            <select id="select-func" class="text-xs font-medium rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="sine">正弦波 sin(1.5πx)</option>
+              <option value="quad">二次拋物線 0.8x² - 0.3</option>
+              <option value="cubic">三次曲線 x³ - 0.5x</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Sliders Grid -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
+
+          <!-- Slider 1: Polynomial Degree -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <label for="slider-degree" class="font-semibold text-slate-700">模型複雜度（多項式階數 d）</label>
+              <span class="font-mono font-bold text-indigo-700">
+                d = <span id="val-degree">3</span>（參數數量：<span id="val-params">4</span> 個）
+              </span>
+            </div>
+            <input id="slider-degree" type="range" min="1" max="15" step="1" value="3" class="w-full" />
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>1 階 (線性/欠擬合)</span>
+              <span>3~5 階 (適中)</span>
+              <span>15 階 (高參數/易過擬合)</span>
+            </div>
+          </div>
+
+          <!-- Slider 2: Learning Rate -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs gap-2">
+              <label for="slider-lr" class="font-semibold text-slate-700">學習率 (Learning Rate / 步長)</label>
+              <span class="font-mono font-bold text-slate-900">lr = <span id="val-lr">0.150</span></span>
+            </div>
+            <input id="slider-lr" type="range" min="0.005" max="1.500" step="0.005" value="0.150" class="w-full" />
+            <div class="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+              <span class="text-slate-500">
+                理論臨界值 <span class="font-mono font-semibold text-slate-700">lr_crit = <span id="val-lr-crit">--</span></span>
+              </span>
+              <span id="lr-ratio-text" class="font-semibold text-emerald-700">目前為臨界值的 --%</span>
+            </div>
+            <!-- Quick LR helper buttons for teaching oscillation vs divergence -->
+            <div class="flex items-center gap-1.5 pt-0.5">
+              <span class="text-[10px] text-slate-400">快速設定步長：</span>
+              <button id="btn-lr-safe" class="text-[10px] px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium cursor-pointer">安全 (35%)</button>
+              <button id="btn-lr-osc" class="text-[10px] px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-800 font-medium cursor-pointer">震盪 (98%)</button>
+              <button id="btn-lr-div" class="text-[10px] px-2 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-700 font-medium cursor-pointer">發散 (106%)</button>
+            </div>
+          </div>
+
+          <!-- Slider 3: Training Set Size N -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <label for="slider-n" class="font-semibold text-slate-700">訓練資料量 (N)</label>
+              <span class="font-mono font-bold text-slate-900"><span id="val-n">12</span> 筆</span>
+            </div>
+            <input id="slider-n" type="range" min="6" max="60" step="1" value="12" class="w-full" />
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>6 筆 (極小樣本)</span>
+              <span>30 筆</span>
+              <span>60 筆 (較充足)</span>
+            </div>
+          </div>
+
+          <!-- Slider 4: Noise Level -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <label for="slider-noise" class="font-semibold text-slate-700">資料雜訊強度 (σ)</label>
+              <span class="font-mono font-bold text-slate-900">σ = <span id="val-noise">0.22</span></span>
+            </div>
+            <input id="slider-noise" type="range" min="0.00" max="0.60" step="0.01" value="0.22" class="w-full" />
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>0.00 (無雜訊)</span>
+              <span>0.30 (中雜訊)</span>
+              <span>0.60 (高雜訊)</span>
+            </div>
+          </div>
+
+          <!-- Slider 5: Simulation Speed -->
+          <div class="sm:col-span-2 space-y-1.5 pt-1">
+            <div class="flex items-center justify-between text-xs">
+              <label for="slider-speed" class="font-semibold text-slate-700">模擬播放速度</label>
+              <span id="val-speed-label" class="font-semibold text-indigo-700">中速 (每幀 3 步)</span>
+            </div>
+            <input id="slider-speed" type="range" min="1" max="5" step="1" value="3" class="w-full" />
+            <div class="flex justify-between text-[11px] text-slate-400">
+              <span>1. 極慢 (觀察單步震盪)</span>
+              <span>2. 慢速</span>
+              <span>3. 中速</span>
+              <span>4. 快速</span>
+              <span>5. 極速 (快速收斂)</span>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- Smart Pedagogical Diagnosis Box (4 cols) -->
+      <div class="lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5 flex flex-col justify-between gap-4">
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-indigo-500"></span>
+              即時教學診斷與解說
+            </h2>
+            <span id="diag-tag" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
+              觀察中
+            </span>
+          </div>
+
+          <div id="diag-content" class="space-y-2.5 text-xs leading-relaxed text-slate-700">
+            <!-- Dynamically populated by JS -->
+          </div>
+        </div>
+
+        <!-- Technical Info Footer -->
+        <div class="pt-3 border-t border-slate-100 text-[11px] text-slate-500 space-y-1">
+          <div class="flex justify-between">
+            <span>Hessian 最大特徵值 (λ_max)：</span>
+            <span id="info-lambda-max" class="font-mono font-semibold text-slate-700">--</span>
+          </div>
+          <div class="flex justify-between">
+            <span>理論臨界學習率 (2 / λ_max)：</span>
+            <span id="info-lr-crit" class="font-mono font-semibold text-slate-700">--</span>
+          </div>
+          <div class="text-[10px] text-slate-400 pt-1">
+            基底函數：切比雪夫多項式 T₀(x) ~ T_d(x)，確保高階特徵尺度穩定。
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <script>
+    /**
+     * ============================================================================
+     * 過度擬合與學習率震盪互動教具 (Overfitting & Learning Rate Playground)
+     * 純 JavaScript 數學與視覺化引擎
+     * ============================================================================
+     */
+
+    // ----------------------------------------------------------------------------
+    // 1. 全域狀態 (Application State)
+    // ----------------------------------------------------------------------------
+    const state = {
+      funcType: 'sine',        // 'sine' | 'quad' | 'cubic'
+      degree: 3,               // 多項式階數 d (1 ~ 12)，參數數量 = d + 1
+      nTrain: 12,              // 訓練集數量 (6 ~ 50)
+      nTest: 40,               // 固定測試集數量
+      noise: 0.22,             // 高斯雜訊標準差 sigma
+      lr: 0.15,                // 學習率 Learning Rate
+      speedLevel: 3,           // 1(極慢) ~ 5(極速)
+
+      showGroundTruth: true,   // 是否顯示真實函數
+      showTestPoints: true,    // 是否顯示測試集
+      showAnalytical: false,   // 是否顯示解析解參考線
+      lossScale: 'linear',     // 'linear' | 'log'
+
+      // 資料集
+      trainData: [],           // [{x, y}, ...]
+      testData: [],            // [{x, y}, ...]
+
+      // 模型參數與預計算特徵矩陣
+      weights: [],             // 長度 d + 1
+      analyticalWeights: [],   // 解析解權重
+      X_train: [],             // N x (d+1)
+      X_test: [],              // nTest x (d+1)
+      lambdaMax: 2.0,          // Hessian 最大特徵值
+      lrCrit: 1.0,             // 理論臨界學習率 = 2 / lambdaMax
+
+      // 訓練狀態與歷史紀錄
+      step: 0,
+      isPlaying: false,
+      diverged: false,
+      trainMse: 0,
+      testMse: 0,
+      optTrainMse: 0,
+      lossHistory: [],         // [{step, train, test}, ...]
+
+      // 1D 山谷震盪示意狀態
+      theta: -1.5,
+      thetaHistory: [-1.5],    // 記錄紅球軌跡
+
+      // 動畫計時控制
+      lastFrameTime: 0,
+      rafId: null
+    };
+
+    // ----------------------------------------------------------------------------
+    // 2. 數學工具函數 (Math Utilities)
+    // ----------------------------------------------------------------------------
+
+    /** 真實函數 (Ground Truth) */
+    function groundTruth(x, type = state.funcType) {
+      if (type === 'quad') return 0.8 * x * x - 0.3;
+      if (type === 'cubic') return x * x * x - 0.5 * x;
+      return Math.sin(1.5 * Math.PI * x);
+    }
+
+    /** Box-Muller 轉換產生標準常態分佈亂數 N(0, 1) */
+    function randn() {
+      let u = 0, v = 0;
+      while (u === 0) u = Math.random();
+      while (v === 0) v = Math.random();
+      return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+    }
+
+    /** 計算切比雪夫多項式特徵向量 [T_0(x), T_1(x), ..., T_d(x)] */
+    function chebyshevFeatures(x, d) {
+      const phi = new Array(d + 1);
+      phi[0] = 1.0;
+      if (d >= 1) phi[1] = x;
+      for (let k = 2; k <= d; k++) {
+        phi[k] = 2.0 * x * phi[k - 1] - phi[k - 2];
+      }
+      return phi;
+    }
+
+    /** 使用目前權重預測單點 y_hat */
+    function predictPoint(x, weights) {
+      const d = weights.length - 1;
+      const phi = chebyshevFeatures(x, d);
+      let sum = 0;
+      for (let j = 0; j <= d; j++) {
+        sum += weights[j] * phi[j];
+      }
+      return sum;
+    }
+
+    /** 計算資料集上的 MSE */
+    function computeMSE(X, data, weights) {
+      const n = data.length;
+      const p = weights.length;
+      let sumSq = 0;
+      for (let i = 0; i < n; i++) {
+        let pred = 0;
+        const row = X[i];
+        for (let j = 0; j < p; j++) {
+          pred += row[j] * weights[j];
+        }
+        const err = pred - data[i].y;
+        sumSq += err * err;
+      }
+      return sumSq / n;
+    }
+
+    /**
+     * 使用冪次迭代法 (Power Iteration) 計算 Hessian 矩陣 H = (2/N) * X^T X 的最大特徵值 lambda_max
+     */
+    function computeLambdaMax(X) {
+      const n = X.length;
+      const p = X[0].length;
+      // 建立 H 矩陣 (p x p)
+      const H = Array.from({ length: p }, () => new Float64Array(p));
+      const scale = 2.0 / n;
+      for (let i = 0; i < n; i++) {
+        const row = X[i];
+        for (let a = 0; a < p; a++) {
+          const ra = row[a] * scale;
+          for (let b = a; b < p; b++) {
+            H[a][b] += ra * row[b];
+          }
+        }
+      }
+      // 對稱填滿
+      for (let a = 0; a < p; a++) {
+        for (let b = 0; b < a; b++) {
+          H[a][b] = H[b][a];
+        }
+      }
+
+      // 初始向量
+      let v = new Float64Array(p);
+      for (let j = 0; j < p; j++) v[j] = 1.0 / Math.sqrt(p);
+
+      let lambda = 1.0;
+      for (let iter = 0; iter < 60; iter++) {
+        const w = new Float64Array(p);
+        let normSq = 0;
+        for (let a = 0; a < p; a++) {
+          let s = 0;
+          const Ha = H[a];
+          for (let b = 0; b < p; b++) s += Ha[b] * v[b];
+          w[a] = s;
+          normSq += s * s;
+        }
+        const norm = Math.sqrt(normSq);
+        if (norm < 1e-12) break;
+        let rayleigh = 0;
+        for (let a = 0; a < p; a++) {
+          v[a] = w[a] / norm;
+        }
+        for (let a = 0; a < p; a++) {
+          let s = 0;
+          for (let b = 0; b < p; b++) s += H[a][b] * v[b];
+          rayleigh += v[a] * s;
+        }
+        lambda = rayleigh;
+      }
+      return Math.max(lambda, 1e-6);
+    }
+
+    /**
+     * 使用高斯消去法 (含部分主元選取 + 1e-9 微小正則項) 計算最小平方解析解
+     * (X^T X + 1e-9 I) w = X^T y
+     */
+    function solveAnalyticalOLS(X, data) {
+      const n = data.length;
+      const p = X[0].length;
+      // 增廣矩陣 A [p x (p+1)]
+      const A = Array.from({ length: p }, () => new Float64Array(p + 1));
+
+      for (let i = 0; i < n; i++) {
+        const row = X[i];
+        const yi = data[i].y;
+        for (let a = 0; a < p; a++) {
+          const ra = row[a];
+          A[a][p] += ra * yi;
+          for (let b = 0; b < p; b++) {
+            A[a][b] += ra * row[b];
+          }
+        }
+      }
+      // 加上極微小正則項防止奇異矩陣
+      for (let a = 0; a < p; a++) {
+        A[a][a] += 1e-9;
+      }
+
+      // 高斯消去法
+      for (let col = 0; col < p; col++) {
+        // 尋找最大主元
+        let maxRow = col;
+        let maxVal = Math.abs(A[col][col]);
+        for (let row = col + 1; row < p; row++) {
+          if (Math.abs(A[row][col]) > maxVal) {
+            maxVal = Math.abs(A[row][col]);
+            maxRow = row;
+          }
+        }
+        // 交換列
+        if (maxRow !== col) {
+          const tmp = A[col];
+          A[col] = A[maxRow];
+          A[maxRow] = tmp;
+        }
+        const pivot = A[col][col];
+        if (Math.abs(pivot) < 1e-14) continue;
+
+        for (let row = col + 1; row < p; row++) {
+          const factor = A[row][col] / pivot;
+          for (let j = col; j <= p; j++) {
+            A[row][j] -= factor * A[col][j];
+          }
+        }
+      }
+
+      // 回代求解
+      const w = new Array(p).fill(0);
+      for (let i = p - 1; i >= 0; i--) {
+        let sum = A[i][p];
+        for (let j = i + 1; j < p; j++) {
+          sum -= A[i][j] * w[j];
+        }
+        w[i] = Math.abs(A[i][i]) > 1e-14 ? sum / A[i][i] : 0;
+      }
+      return w;
+    }
+
+    // ----------------------------------------------------------------------------
+    // 3. 資料集與模型初始化 (Dataset & Model Management)
+    // ----------------------------------------------------------------------------
+
+    /** 產生分層隨機採樣資料點 (在 [-0.95, 0.95] 之間) */
+    function generateDataset() {
+      const makePoints = (count) => {
+        const pts = [];
+        const minX = -0.95;
+        const maxX = 0.95;
+        const span = maxX - minX;
+        const step = span / count;
+        for (let i = 0; i < count; i++) {
+          // 分層隨機採樣，避免資料過度集中於一側
+          const x = minX + (i + 0.15 + Math.random() * 0.7) * step;
+          const y = groundTruth(x) + randn() * state.noise;
+          pts.push({ x, y });
+        }
+        return pts;
+      };
+
+      state.trainData = makePoints(state.nTrain);
+      state.testData = makePoints(state.nTest);
+      rebuildModelMatrices(true);
+    }
+
+    /** 當資料集或階數改變時，重建特徵矩陣、計算 lambda_max 與解析解 */
+    function rebuildModelMatrices(shouldResetWeights = true) {
+      const d = state.degree;
+      state.X_train = state.trainData.map(pt => chebyshevFeatures(pt.x, d));
+      state.X_test = state.testData.map(pt => chebyshevFeatures(pt.x, d));
+
+      state.lambdaMax = computeLambdaMax(state.X_train);
+      state.lrCrit = 2.0 / state.lambdaMax;
+
+      state.analyticalWeights = solveAnalyticalOLS(state.X_train, state.trainData);
+      state.optTrainMse = computeMSE(state.X_train, state.trainData, state.analyticalWeights);
+
+      if (shouldResetWeights) {
+        resetWeights();
+      } else {
+        updateMetricsOnly();
+      }
+    }
+
+    /** 重置權重與 1D 山谷紅球位置 */
+    function resetWeights() {
+      state.weights = new Array(state.degree + 1).fill(0);
+      state.step = 0;
+      state.diverged = false;
+      state.theta = -1.5;
+      state.thetaHistory = [-1.5];
+
+      state.trainMse = computeMSE(state.X_train, state.trainData, state.weights);
+      state.testMse = computeMSE(state.X_test, state.testData, state.weights);
+      state.lossHistory = [{ step: 0, train: state.trainMse, test: state.testMse }];
+
+      updateUI();
+      renderAllCharts();
+    }
+
+    function updateMetricsOnly() {
+      state.trainMse = computeMSE(state.X_train, state.trainData, state.weights);
+      state.testMse = computeMSE(state.X_test, state.testData, state.weights);
+      updateUI();
+      renderAllCharts();
+    }
+
+    // ----------------------------------------------------------------------------
+    // 4. 梯度下降核心步進 (Gradient Descent Step)
+    // ----------------------------------------------------------------------------
+
+    function performOneStep() {
+      if (state.diverged) return false;
+
+      const n = state.trainData.length;
+      const p = state.weights.length;
+      const grad = new Float64Array(p);
+
+      // 計算 MSE 梯度: grad = (2/N) * X^T (X w - y)
+      const scale = 2.0 / n;
+      for (let i = 0; i < n; i++) {
+        const row = state.X_train[i];
+        let pred = 0;
+        for (let j = 0; j < p; j++) pred += row[j] * state.weights[j];
+        const err = (pred - state.trainData[i].y) * scale;
+        for (let j = 0; j < p; j++) grad[j] += err * row[j];
+      }
+
+      // 更新模型權重
+      for (let j = 0; j < p; j++) {
+        state.weights[j] -= state.lr * grad[j];
+      }
+
+      // 同步更新 1D 山谷紅球: theta <- theta - lr * lambda_max * theta
+      state.theta = state.theta - state.lr * state.lambdaMax * state.theta;
+      if (state.thetaHistory.length > 60) {
+        state.thetaHistory.shift();
+      }
+      state.thetaHistory.push(state.theta);
+
+      state.step += 1;
+      const tMse = computeMSE(state.X_train, state.trainData, state.weights);
+      const vMse = computeMSE(state.X_test, state.testData, state.weights);
+
+      // 發散保護機制
+      if (!Number.isFinite(tMse) || !Number.isFinite(vMse) || tMse > 100 || Math.abs(state.theta) > 50) {
+        state.diverged = true;
+        state.isPlaying = false;
+        state.trainMse = Number.isFinite(tMse) ? Math.min(tMse, 999.9) : 999.9;
+        state.testMse = Number.isFinite(vMse) ? Math.min(vMse, 999.9) : 999.9;
+        state.lossHistory.push({
+          step: state.step,
+          train: state.trainMse,
+          test: state.testMse
+        });
+        return false;
+      }
+
+      state.trainMse = tMse;
+      state.testMse = vMse;
+
+      // 記錄歷史 (限制陣列長度保持流暢)
+      state.lossHistory.push({ step: state.step, train: tMse, test: vMse });
+      if (state.lossHistory.length > 600) {
+        // 抽樣保留較早的點，維持總數不超過 600
+        state.lossHistory.shift();
+      }
+      return true;
+    }
+
+    // ----------------------------------------------------------------------------
+    // 5. HiDPI Canvas 繪圖引擎 (Charts Rendering)
+    // ----------------------------------------------------------------------------
+
+    /** 設定 Canvas 為 HiDPI 解析度，回傳 {ctx, width, height} */
+    function setupCanvas(canvasId) {
+      const canvas = document.getElementById(canvasId);
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(100, Math.floor(rect.width - 16));
+      const h = Math.max(100, Math.floor(rect.height - 16));
+
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      return { ctx, w, h };
+    }
+
+    /** 圖表 1：資料分佈與多項式擬合曲線 */
+    function drawFitChart() {
+      const { ctx, w, h } = setupCanvas('canvas-fit');
+      const pad = { top: 20, right: 20, bottom: 32, left: 42 };
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+
+      const xMin = -1.05, xMax = 1.05;
+      const yMin = -2.2, yMax = 2.2;
+
+      const toX = x => pad.left + ((x - xMin) / (xMax - xMin)) * plotW;
+      const toY = y => pad.top + ((yMax - y) / (yMax - yMin)) * plotH;
+
+      // 背景與格線
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(pad.left, pad.top, plotW, plotH);
+
+      ctx.strokeStyle = '#f1f5f9';
+      ctx.lineWidth = 1;
+      // 垂直格線
+      for (let xv = -1; xv <= 1.001; xv += 0.5) {
+        const px = toX(xv);
+        ctx.beginPath();
+        ctx.moveTo(px, pad.top);
+        ctx.lineTo(px, pad.top + plotH);
+        ctx.stroke();
+      }
+      // 水平格線
+      for (let yv = -2; yv <= 2.001; yv += 1) {
+        const py = toY(yv);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, py);
+        ctx.lineTo(pad.left + plotW, py);
+        ctx.stroke();
+      }
+
+      // 坐標軸 (x=0, y=0)
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(pad.left, toY(0));
+      ctx.lineTo(pad.left + plotW, toY(0));
+      ctx.moveTo(toX(0), pad.top);
+      ctx.lineTo(toX(0), pad.top + plotH);
+      ctx.stroke();
+
+      // 外框
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(pad.left, pad.top, plotW, plotH);
+
+      // 裁切區域內繪製曲線與點
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.left, pad.top, plotW, plotH);
+      ctx.clip();
+
+      const samples = 220;
+
+      // 1) 真實函數 (綠色虛線)
+      if (state.showGroundTruth) {
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        for (let i = 0; i <= samples; i++) {
+          const x = xMin + (i / samples) * (xMax - xMin);
+          const y = groundTruth(x);
+          if (i === 0) ctx.moveTo(toX(x), toY(y));
+          else ctx.lineTo(toX(x), toY(y));
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 2) 解析解參考線 (淡灰點線)
+      if (state.showAnalytical && state.analyticalWeights.length > 0) {
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.8;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        for (let i = 0; i <= samples; i++) {
+          const x = xMin + (i / samples) * (xMax - xMin);
+          const y = predictPoint(x, state.analyticalWeights);
+          const clampedY = Math.max(-10, Math.min(10, y));
+          if (i === 0) ctx.moveTo(toX(x), toY(clampedY));
+          else ctx.lineTo(toX(x), toY(clampedY));
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // 3) 測試資料點 (空心橘色圓點)
+      if (state.showTestPoints) {
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 1.8;
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.12)';
+        for (const pt of state.testData) {
+          ctx.beginPath();
+          ctx.arc(toX(pt.x), toY(pt.y), 4.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
+      // 4) 訓練資料點 (實心藍色圓點)
+      ctx.fillStyle = '#2563eb';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      for (const pt of state.trainData) {
+        ctx.beginPath();
+        ctx.arc(toX(pt.x), toY(pt.y), 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // 5) 目前模型預測曲線 (醒目靛紫/洋紅實線)
+      if (!state.diverged) {
+        ctx.strokeStyle = '#c026d3';
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        for (let i = 0; i <= samples; i++) {
+          const x = xMin + (i / samples) * (xMax - xMin);
+          const y = predictPoint(x, state.weights);
+          const clampedY = Math.max(-10, Math.min(10, y));
+          if (i === 0) ctx.moveTo(toX(x), toY(clampedY));
+          else ctx.lineTo(toX(x), toY(clampedY));
+        }
+        ctx.stroke();
+      }
+
+      ctx.restore();
+
+      // 刻度文字
+      ctx.fillStyle = '#64748b';
+      ctx.font = '11px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      for (let xv = -1; xv <= 1.001; xv += 0.5) {
+        ctx.fillText(xv.toFixed(1), toX(xv), pad.top + plotH + 16);
+      }
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (let yv = -2; yv <= 2.001; yv += 1) {
+        ctx.fillText(yv.toFixed(0), pad.left - 8, toY(yv));
+      }
+
+      // 右上角圖例
+      const legendItems = [];
+      if (state.showGroundTruth) {
+        legendItems.push({ label: '真實函數', color: '#10b981', type: 'dashed' });
+      }
+      legendItems.push(
+        { label: '目前模型', color: '#c026d3', type: 'solid' },
+        { label: '訓練點', color: '#2563eb', type: 'dot' }
+      );
+      if (state.showTestPoints) {
+        legendItems.push({ label: '測試點', color: '#f97316', type: 'ring' });
+      }
+      if (state.showAnalytical) {
+        legendItems.push({ label: '解析解', color: '#94a3b8', type: 'dotted' });
+      }
+
+      const legX = pad.left + 10;
+      const legY = pad.top + 8;
+      const legW = 92;
+      const legH = legendItems.length * 18 + 10;
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(legX, legY, legW, legH, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = '11px Inter, Noto Sans TC, sans-serif';
+      legendItems.forEach((item, idx) => {
+        const cy = legY + 14 + idx * 18;
+        if (item.type === 'dashed' || item.type === 'solid' || item.type === 'dotted') {
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = 2.2;
+          if (item.type === 'dashed') ctx.setLineDash([4, 3]);
+          else if (item.type === 'dotted') ctx.setLineDash([2, 2]);
+          ctx.beginPath();
+          ctx.moveTo(legX + 8, cy);
+          ctx.lineTo(legX + 24, cy);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (item.type === 'dot') {
+          ctx.fillStyle = item.color;
+          ctx.beginPath();
+          ctx.arc(legX + 16, cy, 4, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (item.type === 'ring') {
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.arc(legX + 16, cy, 3.8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#334155';
+        ctx.fillText(item.label, legX + 30, cy);
+      });
+    }
+
+    /** 圖表 2：訓練誤差 vs 測試誤差 (Loss History) */
+    function drawLossChart() {
+      const { ctx, w, h } = setupCanvas('canvas-loss');
+      const pad = { top: 14, right: 16, bottom: 26, left: 46 };
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(pad.left, pad.top, plotW, plotH);
+
+      const hist = state.lossHistory;
+      if (hist.length === 0) return;
+
+      const minStep = hist[0].step;
+      const maxStep = Math.max(minStep + 10, hist[hist.length - 1].step);
+
+      // 計算 Y 軸範圍
+      let maxVal = 0.2;
+      let minVal = 1e9;
+      for (const item of hist) {
+        const t = Math.min(item.train, 50);
+        const v = Math.min(item.test, 50);
+        if (t > maxVal) maxVal = t;
+        if (v > maxVal) maxVal = v;
+        if (t < minVal) minVal = t;
+        if (v < minVal) minVal = v;
+      }
+
+      const isLog = state.lossScale === 'log';
+      const yMin = isLog ? Math.max(1e-4, minVal * 0.5) : 0;
+      const yMax = isLog ? Math.max(yMin * 10, maxVal * 1.5) : maxVal * 1.15;
+
+      const toX = s => pad.left + ((s - minStep) / (maxStep - minStep)) * plotW;
+      const toY = val => {
+        const clamped = Math.max(yMin, Math.min(yMax, val));
+        if (isLog) {
+          const logMin = Math.log10(yMin);
+          const logMax = Math.log10(yMax);
+          return pad.top + ((logMax - Math.log10(clamped)) / (logMax - logMin)) * plotH;
+        }
+        return pad.top + ((yMax - clamped) / (yMax - yMin)) * plotH;
+      };
+
+      // 格線
+      ctx.strokeStyle = '#f1f5f9';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 3; i++) {
+        const py = pad.top + (i / 3) * plotH;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, py);
+        ctx.lineTo(pad.left + plotW, py);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.strokeRect(pad.left, pad.top, plotW, plotH);
+
+      // 繪製曲線
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.left, pad.top, plotW, plotH);
+      ctx.clip();
+
+      // 測試誤差 (橘色)
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      hist.forEach((pt, idx) => {
+        const px = toX(pt.step);
+        const py = toY(pt.test);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+
+      // 訓練誤差 (藍色)
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      hist.forEach((pt, idx) => {
+        const px = toX(pt.step);
+        const py = toY(pt.train);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+
+      ctx.restore();
+
+      // Y 軸刻度
+      ctx.fillStyle = '#64748b';
+      ctx.font = '10px Inter, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i <= 3; i++) {
+        const frac = i / 3;
+        const py = pad.top + frac * plotH;
+        let labelVal;
+        if (isLog) {
+          const logVal = Math.log10(yMax) - frac * (Math.log10(yMax) - Math.log10(yMin));
+          labelVal = Math.pow(10, logVal);
+        } else {
+          labelVal = yMax - frac * (yMax - yMin);
+        }
+        const txt = labelVal >= 10 ? labelVal.toFixed(1) : (labelVal < 0.01 ? labelVal.toExponential(0) : labelVal.toFixed(2));
+        ctx.fillText(txt, pad.left - 6, py);
+      }
+
+      // X 軸刻度
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`Step ${minStep}`, pad.left + 18, pad.top + plotH + 6);
+      ctx.fillText(`Step ${maxStep}`, pad.left + plotW - 18, pad.top + plotH + 6);
+
+      // 右上角迷你圖例
+      ctx.font = '10px Inter, Noto Sans TC, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#2563eb';
+      ctx.fillText('● Train MSE', pad.left + plotW - 6, pad.top + 8);
+      ctx.fillStyle = '#f97316';
+      ctx.fillText('● Test MSE', pad.left + plotW - 6, pad.top + 22);
+    }
+
+    /** 圖表 3：1D 學習率步長與山谷震盪示意圖 */
+    function drawValleyChart() {
+      const { ctx, w, h } = setupCanvas('canvas-valley');
+      const pad = { top: 18, right: 18, bottom: 26, left: 36 };
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(pad.left, pad.top, plotW, plotH);
+
+      // 動態決定顯示範圍，預設 [-2.2, 2.2]，若發散則稍微擴大但上限 4.5
+      let maxAbsTheta = 2.0;
+      for (const th of state.thetaHistory) {
+        if (Math.abs(th) > maxAbsTheta) maxAbsTheta = Math.min(4.5, Math.abs(th) * 1.15);
+      }
+
+      const xMin = -maxAbsTheta;
+      const xMax = maxAbsTheta;
+      const lam = state.lambdaMax;
+      const J = th => 0.5 * lam * th * th;
+      const yMax = J(xMax) * 1.08;
+      const yMin = -yMax * 0.06;
+
+      const toX = th => pad.left + ((th - xMin) / (xMax - xMin)) * plotW;
+      const toY = val => pad.top + ((yMax - val) / (yMax - yMin)) * plotH;
+
+      // 最低點垂直參考線 (θ = 0)
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(toX(0), pad.top);
+      ctx.lineTo(toX(0), pad.top + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.strokeRect(pad.left, pad.top, plotW, plotH);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(pad.left, pad.top, plotW, plotH);
+      ctx.clip();
+
+      // 繪製二次拋物線山谷 J(θ)
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      const steps = 120;
+      for (let i = 0; i <= steps; i++) {
+        const th = xMin + (i / steps) * (xMax - xMin);
+        const px = toX(th);
+        const py = toY(J(th));
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      // 最低點標記
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.arc(toX(0), toY(0), 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 繪製紅球跳躍軌跡 (紅色虛線折線 + 小箭頭)
+      const hist = state.thetaHistory;
+      if (hist.length > 1) {
+        ctx.strokeStyle = 'rgba(225, 29, 72, 0.75)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        for (let i = 0; i < hist.length; i++) {
+          const th = hist[i];
+          const px = toX(th);
+          const py = toY(J(th));
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 在最後一段畫上方向箭頭
+        const prevTh = hist[hist.length - 2];
+        const currTh = hist[hist.length - 1];
+        const x1 = toX(prevTh), y1 = toY(J(prevTh));
+        const x2 = toX(currTh), y2 = toY(J(currTh));
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const dist = Math.hypot(x2 - x1, y2 - y1);
+        if (dist > 10) {
+          const headLen = 7;
+          ctx.fillStyle = '#e11d48';
+          ctx.beginPath();
+          ctx.moveTo(x2, y2);
+          ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+          ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      // 繪製目前紅球位置
+      const currTh = hist[hist.length - 1];
+      ctx.fillStyle = '#e11d48';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(toX(currTh), toY(J(currTh)), 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+
+      // 軸標籤
+      ctx.fillStyle = '#64748b';
+      ctx.font = '10px Inter, Noto Sans TC, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText('最低點 θ = 0', toX(0), pad.top + plotH + 6);
+      ctx.textAlign = 'left';
+      ctx.fillText(`θ = ${currTh.toFixed(2)}`, pad.left + 4, pad.top + 4);
+    }
+
+    function renderAllCharts() {
+      drawFitChart();
+      drawLossChart();
+      drawValleyChart();
+    }
+
+    // ----------------------------------------------------------------------------
+    // 6. UI 狀態更新與智慧教學診斷 (UI & Smart Diagnosis)
+    // ----------------------------------------------------------------------------
+
+    const speedLabels = {
+      1: '極慢 (每秒 2 步，適合觀察震盪)',
+      2: '慢速 (每秒 8 步)',
+      3: '中速 (每幀 3 步)',
+      4: '快速 (每幀 15 步)',
+      5: '極速 (每幀 60 步)'
+    };
+
+    function updateUI() {
+      const params = state.degree + 1;
+      const lrRatio = state.lr / state.lrCrit;
+      const lrPct = Math.round(lrRatio * 100);
+
+      // 數據卡片
+      document.getElementById('metric-steps').textContent = state.step.toLocaleString();
+      document.getElementById('metric-params').textContent = params;
+      document.getElementById('metric-degree-ratio').textContent = `資料量 N = ${state.nTrain}`;
+      document.getElementById('metric-train-mse').textContent = state.diverged ? '發散' : state.trainMse.toFixed(4);
+      document.getElementById('metric-test-mse').textContent = state.diverged ? '發散' : state.testMse.toFixed(4);
+      document.getElementById('metric-opt-mse').textContent = `解析解 ${state.optTrainMse.toFixed(3)}`;
+
+      // 播放狀態標籤
+      const statusPill = document.getElementById('metric-status-pill');
+      if (state.diverged) {
+        statusPill.textContent = '已發散';
+        statusPill.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700';
+      } else if (state.isPlaying) {
+        statusPill.textContent = '訓練中...';
+        statusPill.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700';
+      } else {
+        statusPill.textContent = '已暫停';
+        statusPill.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600';
+      }
+
+      // 測試與訓練差距標籤
+      const gapBadge = document.getElementById('metric-gap-badge');
+      if (state.diverged) {
+        gapBadge.textContent = '數值溢位';
+        gapBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700';
+      } else {
+        const ratio = state.trainMse > 1e-6 ? state.testMse / state.trainMse : 1;
+        if (state.step > 15 && ratio > 2.2 && state.testMse > 0.12) {
+          gapBadge.textContent = `過擬合 (${ratio.toFixed(1)}x)`;
+          gapBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800';
+        } else {
+          const diff = state.testMse - state.trainMse;
+          gapBadge.textContent = `差距 ${diff >= 0 ? '+' : ''}${diff.toFixed(3)}`;
+          gapBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600';
+        }
+      }
+
+      // 播放按鈕文字
+      document.getElementById('play-icon').textContent = state.isPlaying ? '⏸' : '▶';
+      document.getElementById('play-text').textContent = state.isPlaying ? '暫停訓練' : '開始訓練';
+
+      // 滑桿數值顯示
+      document.getElementById('val-degree').textContent = state.degree;
+      document.getElementById('val-params').textContent = params;
+      document.getElementById('val-lr').textContent = state.lr.toFixed(3);
+      document.getElementById('val-lr-crit').textContent = state.lrCrit.toFixed(3);
+      document.getElementById('val-n').textContent = state.nTrain;
+      document.getElementById('val-noise').textContent = state.noise.toFixed(2);
+      document.getElementById('val-speed-label').textContent = speedLabels[state.speedLevel];
+
+      // 技術參數區
+      document.getElementById('info-lambda-max').textContent = state.lambdaMax.toFixed(3);
+      document.getElementById('info-lr-crit').textContent = state.lrCrit.toFixed(3);
+
+      // LR 比例與山谷狀態標籤
+      const lrRatioEl = document.getElementById('lr-ratio-text');
+      const valleyBadge = document.getElementById('valley-badge');
+
+      if (lrRatio >= 1.0) {
+        lrRatioEl.textContent = `目前為臨界值的 ${lrPct}% — 發散區間！`;
+        lrRatioEl.className = 'font-semibold text-rose-600';
+        valleyBadge.textContent = '發散衝出山谷';
+        valleyBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200';
+      } else if (lrRatio >= 0.85) {
+        lrRatioEl.textContent = `目前為臨界值的 ${lrPct}% — 劇烈震盪區間`;
+        lrRatioEl.className = 'font-semibold text-amber-700';
+        valleyBadge.textContent = '兩側來回震盪';
+        valleyBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200';
+      } else if (lrRatio >= 0.5) {
+        lrRatioEl.textContent = `目前為臨界值的 ${lrPct}% — 輕微震盪收斂`;
+        lrRatioEl.className = 'font-semibold text-indigo-700';
+        valleyBadge.textContent = '震盪後收斂';
+        valleyBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200';
+      } else if (lrRatio < 0.08) {
+        lrRatioEl.textContent = `目前為臨界值的 ${lrPct}% — 步長偏小 (慢速)`;
+        lrRatioEl.className = 'font-semibold text-slate-600';
+        valleyBadge.textContent = '緩慢爬行';
+        valleyBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200';
+      } else {
+        lrRatioEl.textContent = `目前為臨界值的 ${lrPct}% — 穩定收斂區間`;
+        lrRatioEl.className = 'font-semibold text-emerald-700';
+        valleyBadge.textContent = '穩定收斂';
+        valleyBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+      }
+
+      // 發散警告橫幅
+      const banner = document.getElementById('divergence-banner');
+      if (state.diverged) {
+        banner.classList.remove('hidden');
+        document.getElementById('banner-lr-crit').textContent = state.lrCrit.toFixed(3);
+      } else {
+        banner.classList.add('hidden');
+      }
+
+      // 智慧教學診斷內容
+      updateDiagnosis(params, lrRatio);
+    }
+
+    function updateDiagnosis(params, lrRatio) {
+      const tag = document.getElementById('diag-tag');
+      const box = document.getElementById('diag-content');
+      const messages = [];
+
+      // 1. 優先診斷學習率震盪與發散
+      if (state.diverged || lrRatio >= 1.0) {
+        tag.textContent = '步長過大發散';
+        tag.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700';
+        messages.push(`
+          <div class="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800">
+            <strong>⚠ 學習率超過臨界值 (${state.lrCrit.toFixed(3)})：</strong>
+            每次梯度更新的步長過大，參數直接跨過最低點並到達更高處，導致誤差越彈越大而<strong>發散</strong>。
+          </div>
+        `);
+      } else if (lrRatio >= 0.85) {
+        tag.textContent = '學習率震盪';
+        tag.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800';
+        messages.push(`
+          <div class="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+            <strong>⚡ 學習率接近臨界步長 (${Math.round(lrRatio * 100)}%)：</strong>
+            請觀察右下圖紅球！參數在山谷兩側劇烈來回彈跳，難以平穩抵達谷底；若再調高一點就會直接發散。
+          </div>
+        `);
+      } else if (params >= state.nTrain * 0.7 && state.degree >= 7) {
+        // 2. 診斷過度擬合
+        tag.textContent = '過度擬合風險';
+        tag.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800';
+        messages.push(`
+          <div class="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">
+            <strong>📈 過度擬合 (Overfitting)：</strong>
+            模型參數數量 (<strong>${params}</strong>) 已接近訓練資料筆數 (<strong>${state.nTrain}</strong>)，在有雜訊 (σ=${state.noise.toFixed(2)}) 的情況下，模型開始「死背雜訊點」，導致曲線劇烈甩尾、測試誤差遠高於訓練誤差。
+          </div>
+        `);
+      } else if (state.degree === 1 && state.funcType !== 'linear') {
+        // 3. 診斷欠擬合
+        tag.textContent = '欠擬合 (Underfitting)';
+        tag.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700';
+        messages.push(`
+          <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">
+            <strong>📉 欠擬合 (Underfitting)：</strong>
+            目前模型僅有 <strong>${params} 個參數</strong>（直線），表達能力不足，無法捕捉真實函數的彎曲趨勢，因此訓練誤差與測試誤差都偏高。
+          </div>
+        `);
+      } else {
+        tag.textContent = '良好擬合區間';
+        tag.className = 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700';
+        messages.push(`
+          <div class="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900">
+            <strong>✅ 良好的偏差與變異平衡：</strong>
+            模型複雜度 (${params} 個參數) 與資料量 (${state.nTrain} 筆) 搭配適中，且學習率處於穩定區間，能平滑捕捉真實函數趨勢而不死背雜訊。
+          </div>
+        `);
+      }
+
+      // 補充教學提示
+      if (state.degree >= 8 && state.nTrain <= 15) {
+        messages.push(`<p class="text-slate-600">💡 <strong>課堂實驗建議：</strong>試著將「訓練資料量 N」拉高到 40 筆以上，觀察同樣是 ${state.degree} 階模型，過擬合現象是否大幅改善！</p>`);
+      } else if (lrRatio >= 0.85 && lrRatio < 1.0) {
+        messages.push(`<p class="text-slate-600">💡 <strong>課堂實驗建議：</strong>點擊「+1 Step」單步執行，讓學生一步步看清紅球如何跨過最低點 θ=0 彈到對面山壁。</p>`);
+      } else {
+        messages.push(`<p class="text-slate-600">💡 <strong>觀察重點：</strong>可勾選「顯示解析解參考線」，比較梯度下降目前走到的位置與理論最佳解之間的距離。</p>`);
+      }
+
+      box.innerHTML = messages.join('');
+    }
+
+    // ----------------------------------------------------------------------------
+    // 7. 動畫迴圈 (Animation Loop)
+    // ----------------------------------------------------------------------------
+
+    function animate(timestamp) {
+      if (state.isPlaying && !state.diverged) {
+        const dt = timestamp - state.lastFrameTime;
+
+        if (state.speedLevel === 1) {
+          // 極慢：每 500ms 1 步
+          if (dt >= 500) {
+            state.lastFrameTime = timestamp;
+            performOneStep();
+            updateUI();
+            renderAllCharts();
+          }
+        } else if (state.speedLevel === 2) {
+          // 慢速：每 125ms 1 步
+          if (dt >= 125) {
+            state.lastFrameTime = timestamp;
+            performOneStep();
+            updateUI();
+            renderAllCharts();
+          }
+        } else {
+          const stepsPerFrame = state.speedLevel === 3 ? 3 : (state.speedLevel === 4 ? 15 : 60);
+          for (let i = 0; i < stepsPerFrame; i++) {
+            if (!performOneStep()) break;
+          }
+          updateUI();
+          renderAllCharts();
+        }
+      }
+      state.rafId = requestAnimationFrame(animate);
+    }
+
+    // ----------------------------------------------------------------------------
+    // 8. 預設情境與事件綁定 (Presets & Event Listeners)
+    // ----------------------------------------------------------------------------
+
+    function applyPreset(type) {
+      state.isPlaying = false;
+      state.funcType = 'sine';
+      document.getElementById('select-func').value = 'sine';
+
+      if (type === 'underfit') {
+        state.degree = 1;
+        state.nTrain = 15;
+        state.noise = 0.20;
+        state.speedLevel = 3;
+        state.showAnalytical = false;
+        syncSlidersToState();
+        generateDataset();
+        state.lr = Math.min(1.5, Number((state.lrCrit * 0.35).toFixed(3)));
+      } else if (type === 'goodfit') {
+        state.degree = 3;
+        state.nTrain = 18;
+        state.noise = 0.20;
+        state.speedLevel = 3;
+        state.showAnalytical = false;
+        syncSlidersToState();
+        generateDataset();
+        state.lr = Math.min(1.5, Number((state.lrCrit * 0.35).toFixed(3)));
+      } else if (type === 'overfit') {
+        state.degree = 11;
+        state.nTrain = 12;
+        state.noise = 0.25;
+        state.speedLevel = 5;
+        state.showAnalytical = true;
+        syncSlidersToState();
+        generateDataset();
+        state.lr = Math.min(1.5, Number((state.lrCrit * 0.45).toFixed(3)));
+      } else if (type === 'oscillate') {
+        state.degree = 3;
+        state.nTrain = 18;
+        state.noise = 0.15;
+        state.speedLevel = 1; // 放慢速度讓學生看清每一次震盪跳躍
+        state.showAnalytical = false;
+        syncSlidersToState();
+        generateDataset();
+        // 設定在臨界值的 98%，展現持續來回震盪
+        state.lr = Math.min(1.5, Number((state.lrCrit * 0.98).toFixed(3)));
+      } else if (type === 'diverge') {
+        state.degree = 3;
+        state.nTrain = 18;
+        state.noise = 0.15;
+        state.speedLevel = 1; // 放慢速度讓學生看清往外發散的軌跡
+        state.showAnalytical = false;
+        syncSlidersToState();
+        generateDataset();
+        // 設定在臨界值的 106%，展現步長過大導致發散
+        state.lr = Math.min(1.5, Number((state.lrCrit * 1.06).toFixed(3)));
+      }
+
+      document.getElementById('slider-lr').value = state.lr;
+      document.getElementById('toggle-analytical').checked = state.showAnalytical;
+      state.isPlaying = true;
+      state.lastFrameTime = performance.now();
+      updateUI();
+      renderAllCharts();
+    }
+
+    function syncSlidersToState() {
+      document.getElementById('slider-degree').value = state.degree;
+      document.getElementById('slider-n').value = state.nTrain;
+      document.getElementById('slider-noise').value = state.noise;
+      document.getElementById('slider-speed').value = state.speedLevel;
+      document.getElementById('slider-lr').value = state.lr;
+    }
+
+    function bindEvents() {
+      // 教學情境預設按鈕
+      document.getElementById('preset-underfit').addEventListener('click', () => applyPreset('underfit'));
+      document.getElementById('preset-goodfit').addEventListener('click', () => applyPreset('goodfit'));
+      document.getElementById('preset-overfit').addEventListener('click', () => applyPreset('overfit'));
+      document.getElementById('preset-oscillate').addEventListener('click', () => applyPreset('oscillate'));
+      document.getElementById('preset-diverge').addEventListener('click', () => applyPreset('diverge'));
+      // 播放控制
+      document.getElementById('btn-play-pause').addEventListener('click', () => {
+        if (state.diverged) {
+          resetWeights();
+        }
+        state.isPlaying = !state.isPlaying;
+        state.lastFrameTime = performance.now();
+        updateUI();
+      });
+
+      document.getElementById('btn-step-1').addEventListener('click', () => {
+        state.isPlaying = false;
+        if (!state.diverged) {
+          performOneStep();
+          updateUI();
+          renderAllCharts();
+        }
+      });
+
+      document.getElementById('btn-step-50').addEventListener('click', () => {
+        state.isPlaying = false;
+        for (let i = 0; i < 50; i++) {
+          if (!performOneStep()) break;
+        }
+        updateUI();
+        renderAllCharts();
+      });
+
+      document.getElementById('btn-reset-weights').addEventListener('click', () => {
+        state.isPlaying = false;
+        resetWeights();
+      });
+
+      document.getElementById('btn-new-data').addEventListener('click', () => {
+        state.isPlaying = false;
+        generateDataset();
+      });
+
+      document.getElementById('banner-reset-btn').addEventListener('click', () => {
+        state.lr = Math.min(1.5, Number((state.lrCrit * 0.35).toFixed(3)));
+        document.getElementById('slider-lr').value = state.lr;
+        resetWeights();
+      });
+
+      // 真實函數切換
+      document.getElementById('select-func').addEventListener('change', (e) => {
+        state.funcType = e.target.value;
+        state.isPlaying = false;
+        generateDataset();
+      });
+
+      // 滑桿事件
+      document.getElementById('slider-degree').addEventListener('input', (e) => {
+        state.degree = parseInt(e.target.value, 10);
+        rebuildModelMatrices(true);
+      });
+
+      document.getElementById('slider-lr').addEventListener('input', (e) => {
+        state.lr = parseFloat(e.target.value);
+        updateUI();
+      });
+
+      document.getElementById('slider-n').addEventListener('input', (e) => {
+        state.nTrain = parseInt(e.target.value, 10);
+        generateDataset();
+      });
+
+      document.getElementById('slider-noise').addEventListener('input', (e) => {
+        state.noise = parseFloat(e.target.value);
+        generateDataset();
+      });
+
+      document.getElementById('slider-speed').addEventListener('input', (e) => {
+        state.speedLevel = parseInt(e.target.value, 10);
+        updateUI();
+      });
+
+      // 快速步長按鈕
+      document.getElementById('btn-lr-safe').addEventListener('click', () => {
+        state.lr = Math.min(1.5, Math.max(0.005, Number((state.lrCrit * 0.35).toFixed(3))));
+        document.getElementById('slider-lr').value = state.lr;
+        updateUI();
+      });
+      document.getElementById('btn-lr-osc').addEventListener('click', () => {
+        state.lr = Math.min(1.5, Math.max(0.005, Number((state.lrCrit * 0.98).toFixed(3))));
+        document.getElementById('slider-lr').value = state.lr;
+        updateUI();
+      });
+      document.getElementById('btn-lr-div').addEventListener('click', () => {
+        state.lr = Math.min(1.5, Math.max(0.005, Number((state.lrCrit * 1.06).toFixed(3))));
+        document.getElementById('slider-lr').value = state.lr;
+        updateUI();
+      });
+
+      // 顯示開關
+      document.getElementById('toggle-ground-truth').addEventListener('change', (e) => {
+        state.showGroundTruth = e.target.checked;
+        drawFitChart();
+      });
+      document.getElementById('toggle-test-points').addEventListener('change', (e) => {
+        state.showTestPoints = e.target.checked;
+        drawFitChart();
+      });
+      document.getElementById('toggle-analytical').addEventListener('change', (e) => {
+        state.showAnalytical = e.target.checked;
+        drawFitChart();
+      });
+
+      // Loss Y軸線性/對數切換
+      const btnLin = document.getElementById('scale-linear');
+      const btnLog = document.getElementById('scale-log');
+      btnLin.addEventListener('click', () => {
+        state.lossScale = 'linear';
+        btnLin.className = 'px-2 py-0.5 rounded-md bg-white text-indigo-700 shadow-sm cursor-pointer';
+        btnLog.className = 'px-2 py-0.5 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer';
+        drawLossChart();
+      });
+      btnLog.addEventListener('click', () => {
+        state.lossScale = 'log';
+        btnLog.className = 'px-2 py-0.5 rounded-md bg-white text-indigo-700 shadow-sm cursor-pointer';
+        btnLin.className = 'px-2 py-0.5 rounded-md text-slate-600 hover:text-slate-900 cursor-pointer';
+        drawLossChart();
+      });
+
+      // 視窗縮放自動重繪
+      window.addEventListener('resize', () => {
+        renderAllCharts();
+      });
+    }
+
+    // ----------------------------------------------------------------------------
+    // 9. 啟動應用程式 (Bootstrap)
+    // ----------------------------------------------------------------------------
+    window.addEventListener('load', () => {
+      bindEvents();
+      generateDataset();
+      // 初始先套用一個安全學習率
+      state.lr = Math.min(1.5, Number((state.lrCrit * 0.35).toFixed(3)));
+      syncSlidersToState();
+      updateUI();
+      renderAllCharts();
+      state.rafId = requestAnimationFrame(animate);
+    });
+  </script>
+</body>
+</html>
